@@ -1,0 +1,11 @@
+# Build output
+*.exe
+dist/
+
+# Local config written by the app
+MinimizeToTray.ini
+
+# AI assistant files
+.claude/
+CLAUDE.md
+CLAUDE.local.md

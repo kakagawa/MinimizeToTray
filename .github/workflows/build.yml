@@ -1,0 +1,71 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build exe
+        shell: cmd
+        run: build.bat
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Get-Item MinimizeToTray.exe).VersionInfo.FileVersion
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$v") {
+            throw "Tag $env:GITHUB_REF_NAME does not match AssemblyFileVersion $v"
+          }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build installer
+        shell: pwsh
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer.iss'
+
+      - name: Build portable zip
+        shell: pwsh
+        run: Compress-Archive -Path MinimizeToTray.exe, LICENSE -DestinationPath "dist\MinimizeToTray-portable-${{ steps.version.outputs.version }}.zip"
+
+      - name: Test install and uninstall
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist\MinimizeToTray-Setup-*.exe
+          Start-Process $setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/TASKS=autostart' -Wait
+          $dir = "$env:LOCALAPPDATA\Programs\MinimizeToTray"
+          $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+          if (-not (Test-Path "$dir\MinimizeToTray.exe")) { throw 'exe was not installed' }
+          if ((Get-ItemProperty $run).MinimizeToTray -ne "`"$dir\MinimizeToTray.exe`"") { throw 'autostart value is wrong' }
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep 3
+          if (Test-Path "$dir\MinimizeToTray.exe") { throw 'exe was not removed' }
+          if ((Get-ItemProperty $run).PSObject.Properties.Name -contains 'MinimizeToTray') { throw 'autostart value was not removed' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MinimizeToTray-${{ steps.version.outputs.version }}
+          path: dist/*
+
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME (Get-ChildItem dist).FullName --title "MinimizeToTray $env:GITHUB_REF_NAME" --generate-notes
