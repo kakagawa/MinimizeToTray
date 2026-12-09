@@ -12,9 +12,9 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("MinimizeToTray")]
 [assembly: AssemblyProduct("MinimizeToTray")]
-[assembly: AssemblyDescription("Згортання будь-якого вікна в трей гарячими клавішами")]
-[assembly: AssemblyVersion("1.0.0")]
-[assembly: AssemblyFileVersion("1.0.0")]
+[assembly: AssemblyDescription("Hide any window to the system tray with a hotkey")]
+[assembly: AssemblyVersion("1.1.0")]
+[assembly: AssemblyFileVersion("1.1.0")]
 
 namespace MinimizeToTray
 {
@@ -99,7 +99,7 @@ namespace MinimizeToTray
                 }
             }
             if (key == Keys.None)
-                throw new FormatException("немає основної клавіші");
+                throw new FormatException("no main key");
             return new Hotkey(mods, key);
         }
 
@@ -126,6 +126,87 @@ namespace MinimizeToTray
         }
     }
 
+    class Lang
+    {
+        public string Code, Name;
+        public string NoHidden, Settings, Exit, Untitled, HideFailed, RegisterFailed, ConfigErrors, AlreadyRunning;
+        public string SettingsTitle, HotkeysGroup, CmdHide, CmdRestore, CmdRestoreAll, Add, Remove, Language, Autostart, Cancel, AlreadyAssigned;
+        public string CaptureTitle, CapturePrompt;
+
+        public static readonly Lang Uk = new Lang
+        {
+            Code = "uk",
+            Name = "Українська",
+            NoHidden = "Немає згорнутих вікон",
+            Settings = "Налаштування...",
+            Exit = "Вихід",
+            Untitled = "(без назви)",
+            HideFailed = "Не вдалося сховати вікно. Якщо воно запущене від адміністратора — запусти MinimizeToTray теж від адміністратора.",
+            RegisterFailed = "Не вдалося зареєструвати: {0}\nМожливо, їх уже зайняла інша програма.",
+            ConfigErrors = "Не вдалося розібрати в MinimizeToTray.ini:",
+            AlreadyRunning = "MinimizeToTray вже запущено.",
+            SettingsTitle = "MinimizeToTray — налаштування",
+            HotkeysGroup = "Гарячі клавіші",
+            CmdHide = "Згорнути активне вікно в трей",
+            CmdRestore = "Розгорнути останнє згорнуте",
+            CmdRestoreAll = "Розгорнути всі",
+            Add = "Додати...",
+            Remove = "Видалити",
+            Language = "Мова:",
+            Autostart = "Запускати разом з Windows",
+            Cancel = "Скасувати",
+            AlreadyAssigned = "{0} вже призначено на \"{1}\".",
+            CaptureTitle = "Нова комбінація",
+            CapturePrompt = "Натисни потрібну клавішу або комбінацію.\nEsc — скасувати.",
+        };
+
+        public static readonly Lang En = new Lang
+        {
+            Code = "en",
+            Name = "English",
+            NoHidden = "No hidden windows",
+            Settings = "Settings...",
+            Exit = "Exit",
+            Untitled = "(untitled)",
+            HideFailed = "Couldn't hide the window. If it runs as administrator, run MinimizeToTray as administrator too.",
+            RegisterFailed = "Couldn't register: {0}\nAnother program may already be using them.",
+            ConfigErrors = "Couldn't parse in MinimizeToTray.ini:",
+            AlreadyRunning = "MinimizeToTray is already running.",
+            SettingsTitle = "MinimizeToTray — Settings",
+            HotkeysGroup = "Hotkeys",
+            CmdHide = "Hide active window to tray",
+            CmdRestore = "Restore last hidden window",
+            CmdRestoreAll = "Restore all",
+            Add = "Add...",
+            Remove = "Remove",
+            Language = "Language:",
+            Autostart = "Start with Windows",
+            Cancel = "Cancel",
+            AlreadyAssigned = "{0} is already assigned to \"{1}\".",
+            CaptureTitle = "New hotkey",
+            CapturePrompt = "Press a key or key combination.\nEsc to cancel.",
+        };
+
+        public static readonly Lang[] All = { Uk, En };
+
+        public static Lang T = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "uk" ? Uk : En;
+
+        public string Command(Command cmd)
+        {
+            switch (cmd)
+            {
+                case MinimizeToTray.Command.Hide: return CmdHide;
+                case MinimizeToTray.Command.Restore: return CmdRestore;
+                default: return CmdRestoreAll;
+            }
+        }
+
+        public override string ToString()
+        {
+            return Name;
+        }
+    }
+
     class Config
     {
         static readonly string FilePath = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "MinimizeToTray.ini");
@@ -138,6 +219,7 @@ namespace MinimizeToTray
         };
 
         public readonly Dictionary<Command, List<Hotkey>> Bindings = new Dictionary<Command, List<Hotkey>>();
+        public Lang Language = Lang.T;
 
         public Config()
         {
@@ -172,10 +254,20 @@ namespace MinimizeToTray
 
                 var kv = line.Split(new[] { '=' }, 2);
                 var name = kv[0].Trim().ToLowerInvariant();
+                if (kv.Length == 2 && name == "language")
+                {
+                    var lang = Lang.All.FirstOrDefault(l => l.Code == kv[1].Trim().ToLowerInvariant());
+                    if (lang == null)
+                        errors.Add(line);
+                    else
+                        c.Language = lang;
+                    continue;
+                }
+
                 var cmd = Names.FirstOrDefault(p => p.Value == name);
                 if (kv.Length != 2 || cmd.Value == null)
                 {
-                    errors.Add("Невідомий рядок: " + line);
+                    errors.Add(line);
                     continue;
                 }
 
@@ -191,7 +283,7 @@ namespace MinimizeToTray
                     {
                         if (!(e is FormatException || e is ArgumentException))
                             throw;
-                        errors.Add("Не розібрав \"" + part.Trim() + "\": " + e.Message);
+                        errors.Add(part.Trim() + " (" + e.Message + ")");
                     }
                 }
             }
@@ -202,8 +294,10 @@ namespace MinimizeToTray
         {
             var lines = new List<string>
             {
-                "; Гарячі клавіші MinimizeToTray. Кілька комбінацій — через кому.",
-                "; Модифікатори: Ctrl, Alt, Shift, Win. Клавіші — імена з System.Windows.Forms.Keys (F1, A, D1, NumPad0, Pause...).",
+                "; MinimizeToTray settings. language: uk | en",
+                "; Hotkeys: several per action, comma-separated. Modifiers: Ctrl, Alt, Shift, Win.",
+                "; Key names come from System.Windows.Forms.Keys (F1, A, D1, NumPad0, Pause...).",
+                "language=" + Language.Code,
             };
             foreach (var p in Bindings)
                 lines.Add(Names[p.Key] + "=" + string.Join(", ", p.Value));
@@ -289,8 +383,9 @@ namespace MinimizeToTray
         {
             var errors = new List<string>();
             config = Config.Load(errors);
+            Lang.T = config.Language;
             if (errors.Count > 0)
-                MessageBox.Show("Помилки в MinimizeToTray.ini:\n\n" + string.Join("\n", errors), "MinimizeToTray", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(Lang.T.ConfigErrors + "\n\n" + string.Join("\n", errors), "MinimizeToTray", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
             hotkeys = new HotkeyWindow(OnHotkey);
 
@@ -331,7 +426,7 @@ namespace MinimizeToTray
 
             if (failed.Count > 0)
                 mainIcon.ShowBalloonTip(5000, "MinimizeToTray",
-                    "Не вдалося зареєструвати: " + string.Join(", ", failed) + "\nМожливо, їх уже зайняла інша програма.",
+                    string.Format(Lang.T.RegisterFailed, string.Join(", ", failed)),
                     ToolTipIcon.Warning);
         }
 
@@ -348,15 +443,13 @@ namespace MinimizeToTray
             Native.ShowWindow(hwnd, Native.SW_HIDE);
             if (Native.IsWindowVisible(hwnd))
             {
-                mainIcon.ShowBalloonTip(3000, "MinimizeToTray",
-                    "Не вдалося сховати вікно. Якщо воно запущене від адміністратора — запусти MinimizeToTray теж від адміністратора.",
-                    ToolTipIcon.Warning);
+                mainIcon.ShowBalloonTip(3000, "MinimizeToTray", Lang.T.HideFailed, ToolTipIcon.Warning);
                 return;
             }
 
             var title = Native.WindowText(hwnd);
             if (title.Length == 0)
-                title = "(без назви)";
+                title = Lang.T.Untitled;
             var icon = new NotifyIcon
             {
                 Icon = WindowIcon(hwnd),
@@ -425,19 +518,19 @@ namespace MinimizeToTray
             items.Clear();
 
             if (hidden.Count == 0)
-                items.Add(new ToolStripMenuItem("Немає згорнутих вікон") { Enabled = false });
+                items.Add(new ToolStripMenuItem(Lang.T.NoHidden) { Enabled = false });
             foreach (var hw in hidden.ToList())
                 items.Add(new ToolStripMenuItem(hw.Title, hw.Icon.Icon.ToBitmap(), (s, e) => Restore(hw)));
 
             items.Add(new ToolStripSeparator());
-            items.Add(new ToolStripMenuItem("Розгорнути всі", null, (s, e) => RestoreAll())
+            items.Add(new ToolStripMenuItem(Lang.T.CmdRestoreAll, null, (s, e) => RestoreAll())
             {
                 Enabled = hidden.Count > 0,
                 ShortcutKeyDisplayString = HotkeysText(Command.RestoreAll),
             });
-            items.Add(new ToolStripMenuItem("Гарячі клавіші...", null, (s, e) => ShowSettings()));
+            items.Add(new ToolStripMenuItem(Lang.T.Settings, null, (s, e) => ShowSettings()));
             items.Add(new ToolStripSeparator());
-            items.Add(new ToolStripMenuItem("Вихід", null, (s, e) => Exit()));
+            items.Add(new ToolStripMenuItem(Lang.T.Exit, null, (s, e) => Exit()));
         }
 
         void ShowSettings()
@@ -452,6 +545,7 @@ namespace MinimizeToTray
                 if (form.ShowDialog() == DialogResult.OK)
                 {
                     config = form.Result;
+                    Lang.T = config.Language;
                     config.Save();
                 }
             }
@@ -472,20 +566,14 @@ namespace MinimizeToTray
 
     class SettingsForm : Form
     {
-        static readonly Dictionary<Command, string> Labels = new Dictionary<Command, string>
-        {
-            { Command.Hide, "Згорнути активне вікно в трей" },
-            { Command.Restore, "Розгорнути останнє згорнуте" },
-            { Command.RestoreAll, "Розгорнути всі" },
-        };
-
         readonly Dictionary<Command, ListBox> lists = new Dictionary<Command, ListBox>();
 
         public Config Result { get; private set; }
 
         public SettingsForm(Config config)
         {
-            Text = "MinimizeToTray — гарячі клавіші";
+            var T = Lang.T;
+            Text = T.SettingsTitle;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -495,47 +583,57 @@ namespace MinimizeToTray
             Padding = new Padding(10);
             Shown += (s, e) => Activate();
 
-            var table = new TableLayoutPanel { ColumnCount = 3, AutoSize = true };
-
+            var hotkeyTable = new TableLayoutPanel { ColumnCount = 3, AutoSize = true, Dock = DockStyle.Fill };
             foreach (var p in config.Bindings)
             {
-                var cmd = p.Key;
                 var list = new ListBox { Width = 200, Height = 70 };
                 foreach (var hk in p.Value)
                     list.Items.Add(hk);
-                lists[cmd] = list;
+                lists[p.Key] = list;
 
-                var add = new Button { Text = "Додати...", AutoSize = true };
+                var add = new Button { Text = T.Add, AutoSize = true };
                 add.Click += (s, e) => AddHotkey(list);
-                var remove = new Button { Text = "Видалити", AutoSize = true };
+                var remove = new Button { Text = T.Remove, AutoSize = true };
                 remove.Click += (s, e) => { if (list.SelectedItem != null) list.Items.Remove(list.SelectedItem); };
 
                 var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true };
                 buttons.Controls.Add(add);
                 buttons.Controls.Add(remove);
 
-                table.Controls.Add(new Label { Text = Labels[cmd], AutoSize = true, Margin = new Padding(3, 6, 10, 3) });
-                table.Controls.Add(list);
-                table.Controls.Add(buttons);
+                hotkeyTable.Controls.Add(new Label { Text = T.Command(p.Key), AutoSize = true, Margin = new Padding(3, 6, 10, 3) });
+                hotkeyTable.Controls.Add(list);
+                hotkeyTable.Controls.Add(buttons);
             }
+            var hotkeyGroup = new GroupBox { Text = T.HotkeysGroup, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(8) };
+            hotkeyGroup.Controls.Add(hotkeyTable);
+
+            var language = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
+            language.Items.AddRange(Lang.All);
+            language.SelectedItem = config.Language;
+            var languageRow = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 10, 0, 0) };
+            languageRow.Controls.Add(new Label { Text = T.Language, AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
+            languageRow.Controls.Add(language);
+
+            var autostart = new CheckBox { Text = T.Autostart, AutoSize = true, Checked = Autostart.Enabled, Margin = new Padding(6, 6, 3, 3) };
 
             var ok = new Button { Text = "OK", DialogResult = DialogResult.OK };
-            var cancel = new Button { Text = "Скасувати", DialogResult = DialogResult.Cancel };
-            var autostart = new CheckBox { Text = "Запускати разом з Windows", AutoSize = true, Checked = Autostart.Enabled, Margin = new Padding(3, 10, 3, 3) };
-            table.Controls.Add(autostart);
-            table.SetColumnSpan(autostart, 3);
+            var cancel = new Button { Text = T.Cancel, DialogResult = DialogResult.Cancel, AutoSize = true };
             ok.Click += (s, e) =>
             {
                 Result = Collect();
+                Result.Language = (Lang)language.SelectedItem;
                 Autostart.Enabled = autostart.Checked;
             };
-            var bottom = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill };
+            var bottom = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 10, 0, 0) };
             bottom.Controls.Add(cancel);
             bottom.Controls.Add(ok);
-            table.Controls.Add(bottom);
-            table.SetColumnSpan(bottom, 3);
 
-            Controls.Add(table);
+            var layout = new TableLayoutPanel { ColumnCount = 1, AutoSize = true };
+            layout.Controls.Add(hotkeyGroup);
+            layout.Controls.Add(languageRow);
+            layout.Controls.Add(autostart);
+            layout.Controls.Add(bottom);
+            Controls.Add(layout);
             CancelButton = cancel;
         }
 
@@ -549,7 +647,7 @@ namespace MinimizeToTray
                 var owner = lists.FirstOrDefault(p => p.Value.Items.Contains(hk));
                 if (owner.Value != null)
                 {
-                    MessageBox.Show(this, hk + " вже призначено на \"" + Labels[owner.Key] + "\".", "MinimizeToTray");
+                    MessageBox.Show(this, string.Format(Lang.T.AlreadyAssigned, hk, Lang.T.Command(owner.Key)), "MinimizeToTray");
                     return;
                 }
                 target.Items.Add(hk);
@@ -603,7 +701,7 @@ namespace MinimizeToTray
 
         public CaptureForm()
         {
-            Text = "Нова комбінація";
+            Text = Lang.T.CaptureTitle;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -612,7 +710,7 @@ namespace MinimizeToTray
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;
             Padding = new Padding(20);
-            Controls.Add(new Label { Text = "Натисни потрібну клавішу або комбінацію.\nEsc — скасувати.", AutoSize = true });
+            Controls.Add(new Label { Text = Lang.T.CapturePrompt, AutoSize = true });
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -657,7 +755,7 @@ namespace MinimizeToTray
             {
                 if (!created)
                 {
-                    MessageBox.Show("MinimizeToTray вже запущено.", "MinimizeToTray");
+                    MessageBox.Show(Lang.T.AlreadyRunning, "MinimizeToTray");
                     return;
                 }
                 Native.SetProcessDPIAware();
