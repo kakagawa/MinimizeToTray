@@ -1,6 +1,6 @@
 ﻿#define AppName "MinimizeToTray"
 #define AppExe "MinimizeToTray.exe"
-#define AppVersion GetVersionNumbersString(AddBackslash(SourcePath) + AppExe)
+#define AppVersion GetStringFileInfo(AddBackslash(SourcePath) + AppExe, "FileVersion")
 #define RunKey "Software\Microsoft\Windows\CurrentVersion\Run"
 
 [Setup]
